@@ -1338,11 +1338,12 @@
     }
 
     // ---------- Задачи с прогрессом (скачивание / обработка) ----------
-    const STAGE_LABEL = { queue: "В очереди", download: "Скачиваю", process: "Обрабатываю", done: "Готово" };
+    const STAGE_LABEL = { queue: "В очереди", connect: "Ищу лучшие моменты", download: "Скачиваю", ai: "ИИ выбирает моменты", process: "Обрабатываю", cut: "Нарезаю клипы", done: "Готово" };
     function jobBoxHtml(job) {
       const p = Math.round(job.pct || 0);
       return '<div class="jobbox"><div class="top-line"><span>' + esc(STAGE_LABEL[job.stage] || "Работаю") + '…</span><span>' + p + '%</span></div>' +
-        '<div class="track"><div class="fill" style="width:' + p + '%"></div></div></div>';
+        '<div class="track"><div class="fill" style="width:' + p + '%"></div></div>' +
+        (job.note ? '<div class="muted" style="font-size:12px;margin-top:6px">' + esc(job.note) + '</div>' : '') + '</div>';
     }
     async function waitJob(job, box) {
       let shown = 0;
