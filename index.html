@@ -914,6 +914,7 @@
       <button data-v="instagram">📸 Instagram</button>
       <button data-v="youtube">▶️ YouTube</button>
     </div>
+    <div class="chips shop-cats" id="boostKind" style="margin-top:10px"></div>
     <label class="label">Услуга</label>
     <div class="list" id="boostTariffs"></div>
     <div id="boostForm">
@@ -926,6 +927,10 @@
       <button class="chip" data-v="10000">10K</button>
     </div>
     <div class="field"><input type="number" inputmode="numeric" id="boostQtyCustom" class="input" placeholder="Своё количество" /></div>
+    <div class="field hidden" id="boostCommentsBox">
+      <textarea id="boostComments" class="input" rows="5" style="resize:vertical;min-height:110px" placeholder="Каждый комментарий — с новой строки"></textarea>
+      <div class="muted" style="font-size:12px;margin-top:6px" id="boostCommentsInfo">0 комментариев</div>
+    </div>
     <div class="field"><input type="url" id="boostLink" class="input" placeholder="Ссылка на ролик TikTok" /></div>
     <button class="btn" id="boostBtn" onclick="submitBoost()">Заказать</button>
     </div>
@@ -1341,19 +1346,47 @@
     const STAGE_LABEL = { queue: "В очереди", connect: "Ищу лучшие моменты", download: "Скачиваю", ai: "ИИ выбирает моменты", process: "Обрабатываю", cut: "Нарезаю клипы", done: "Готово" };
     function jobBoxHtml(job) {
       const p = Math.round(job.pct || 0);
-      return '<div class="jobbox"><div class="top-line"><span>' + esc(STAGE_LABEL[job.stage] || "Работаю") + '…</span><span>' + p + '%</span></div>' +
+      return '<div class="jobbox"><div class="top-line"><span>' + esc(STAGE_LABEL[job.stage] || "Работаю") + '…</span><span>' + p + '%' +
+        (job.eta ? ' <span class="muted" style="font-weight:400">· ⏱ ' + esc(job.eta) + '</span>' : '') + '</span></div>' +
         '<div class="track"><div class="fill" style="width:' + p + '%"></div></div>' +
         (job.note ? '<div class="muted" style="font-size:12px;margin-top:6px">' + esc(job.note) + '</div>' : '') +
         (job.to_chat ? '<div class="muted" style="font-size:12px;margin-top:6px;display:flex;gap:6px;align-items:flex-start">' +
           '<span>💬</span><span>Можно свернуть или закрыть приложение — ' + (job.kind === "moments" ? 'клипы придут' : 'видео придёт') +
           ' в чат с ботом, как только будет готово.</span></div>' : '') + '</div>';
     }
+    // Примерное время до готовности: по скорости прогресса за последние ~30 секунд
+    function fmtEta(sec) {
+      if (!isFinite(sec) || sec <= 0) return "";
+      if (sec < 45) return "меньше минуты";
+      const m = Math.round(sec / 60);
+      if (m < 60) return "≈ " + m + " мин";
+      return "≈ " + Math.floor(m / 60) + " ч " + (m % 60) + " мин";
+    }
+    function makeEta() {
+      const t0 = Date.now(), pts = [];
+      let smooth = 0;
+      return function (pct) {
+        const now = Date.now();
+        pts.push([now, pct]);
+        while (pts.length > 2 && now - pts[0][0] > 30000) pts.shift();
+        const elapsed = (now - t0) / 1000;
+        if (pct < 5 || elapsed < 8) return "считаю время…";
+        const [ta, pa] = pts[0];
+        const recent = (pct - pa) / Math.max(1, (now - ta) / 1000);  // % в секунду за последние 30 сек
+        const overall = pct / Math.max(1, elapsed);
+        const rate = Math.max(recent * 0.6 + overall * 0.4, 0.02);
+        const raw = (100 - pct) / rate;
+        smooth = smooth ? smooth * 0.7 + raw * 0.3 : raw;   // без скачков туда-сюда
+        return fmtEta(smooth);
+      };
+    }
     async function waitJob(job, box) {
       let shown = 0;
+      const eta = makeEta();
       while (job && job.status === "running") {
         // плавно догоняем реальный процент, чтобы полоска не прыгала
         shown = Math.max(shown, Math.min(97, job.pct || 0));
-        if (box) box.innerHTML = jobBoxHtml(Object.assign({}, job, { pct: shown }));
+        if (box) box.innerHTML = jobBoxHtml(Object.assign({}, job, { pct: shown, eta: eta(shown) }));
         await new Promise(r => setTimeout(r, 1200));
         try { job = (await api("/api/job?id=" + encodeURIComponent(job.id), { timeout: 15000 })).job; } catch (e) { if (e.status === 404) break; }
       }
@@ -1388,7 +1421,7 @@
       rendered: null, renderedCopies: [], rendering: null,
       history: [], scamList: [],
       season: 0, episode: 1, kinoCount: 3,
-      boostSrv: "410", boostQty: 1000, boostCat: null, boostPlat: "tiktok", topupAmt: 5
+      boostSrv: "410", boostQty: 1000, boostCat: null, boostPlat: "tiktok", boostKind: "views", topupAmt: 5
     };
 
     const UNIQ_HINTS = {
@@ -1672,6 +1705,7 @@
         const b = e.target.closest("button"); if (!b) return;
         S.boostPlat = b.dataset.v; S.boostSrv = null; $("boostResult").innerHTML = ""; renderBoost();
       });
+      $("boostComments").addEventListener("input", () => renderBoost());
       $("quickInput").addEventListener("keydown", (e) => { if (e.key === "Enter") quickFind(); });
       $("trendInput").addEventListener("keydown", (e) => { if (e.key === "Enter") trendSearch(); });
     }
@@ -1815,6 +1849,9 @@
     }
     function boostPlatform() { return (S.boostCat || []).find(p => p.key === S.boostPlat) || null; }
     function boostService() { const p = boostPlatform(); return p ? (p.services.find(s => s.key === S.boostSrv) || null) : null; }
+    const KIND_ORDER = ["views", "likes", "followers", "comments", "shares", "saves"];
+    function boostComments() { return ($("boostComments").value || "").split("\n").map(x => x.trim()).filter(Boolean); }
+    function pickBoostKind(k) { S.boostKind = k; S.boostSrv = null; $("boostResult").innerHTML = ""; renderBoost(); haptic.tap(); }
     function renderBoost() {
       if (!S.boostCat) return renderBoostLegacy();
       $("boostPlat").querySelectorAll("button").forEach(b => {
@@ -1830,21 +1867,45 @@
         return;
       }
       $("boostForm").classList.remove("hidden");
-      if (!boostService()) S.boostSrv = p.services[0].key;
+      // вкладки видов: Просмотры · Лайки · Подписчики · Комментарии — только те, что есть у площадки
+      const kinds = KIND_ORDER.filter(k => p.services.some(s => s.kind === k));
+      if (!kinds.includes(S.boostKind)) S.boostKind = kinds[0];
+      $("boostKind").innerHTML = kinds.length > 1 ? kinds.map(k => {
+        const t = (p.services.find(s => s.kind === k) || {}).kind_title || k;
+        return '<button class="chip' + (k === S.boostKind ? ' on' : '') + '" onclick="pickBoostKind(\'' + k + '\')">' + esc(t) + '</button>';
+      }).join("") : "";
+      const list = p.services.filter(s => s.kind === S.boostKind);
+      if (!boostService() || boostService().kind !== S.boostKind) S.boostSrv = list[0].key;
       const svc = boostService();
-      $("boostTariffs").innerHTML = p.services.map(t => {
+      $("boostTariffs").innerHTML = list.map(t => {
         const on = S.boostSrv === t.key;
-        return '<button class="li tap" onclick="pickBoost(\'' + esc(t.key) + '\')"><div class="lt"><b>' + esc(t.title) + '</b><small>от ' + fmtNum(t.min) + ' до ' + fmtNum(t.max) + ' ' + esc(t.unit) + '</small></div>' +
+        return '<button class="li tap" onclick="pickBoost(\'' + esc(t.key) + '\')"><div class="lt"><b>' + esc(t.title) + '</b><small>' +
+          (t.custom ? 'свой текст · от ' + fmtNum(t.min) + ' шт.' : 'от ' + fmtNum(t.min) + ' до ' + fmtNum(t.max) + ' ' + esc(t.unit)) + '</small></div>' +
           '<span class="lv">$' + Number(t.rate).toFixed(2) + ' / 1K</span>' +
           '<div class="lic" style="background:' + (on ? 'var(--accent)' : 'var(--surface-2)') + ';color:' + (on ? '#fff' : 'transparent') + ';width:24px;height:24px;border-radius:50%"><svg class="i xs"><use href="#i-check"/></svg></div></button>';
       }).join("");
+      // «Свои комментарии»: количество = число строк
+      $("boostCommentsBox").classList.toggle("hidden", !svc.custom);
+      $("boostQty").classList.toggle("hidden", !!svc.custom);
+      $("boostQtyCustom").parentElement.classList.toggle("hidden", !!svc.custom);
+      $("boostLink").placeholder = svc.link_hint || ("Ссылка " + p.title + ": " + p.hint);
+      if (svc.custom) {
+        const n = boostComments().length;
+        S.boostQty = n;
+        $("boostQtyLabel").textContent = "Комментарии — от " + svc.min + " до " + fmtNum(svc.max) + " штук";
+        $("boostCommentsInfo").textContent = n + " шт. · " + money(Math.max(0.01, n / 1000 * Number(svc.rate)));
+        const c = Math.max(0.01, n / 1000 * Number(svc.rate));
+        $("boostBtn").textContent = n ? "Заказать " + n + " комментариев · " + money(c) : "Напиши комментарии";
+        if (S.balance !== null && S.balance < c) $("boostNote").textContent = "На балансе " + money(S.balance) + " — не хватает " + money(c - S.balance) + ". Пополни в профиле.";
+        else $("boostNote").textContent = "Каждая строка — отдельный комментарий. Оплата списывается с баланса, если заказ не создастся — деньги вернутся.";
+        return;
+      }
       const steps = BOOST_QTY_STEPS.filter(n => n >= svc.min && n <= svc.max).slice(0, 6);
       if (!steps.length) steps.push(svc.min);
       if (!(S.boostQty >= svc.min && S.boostQty <= svc.max)) S.boostQty = steps.includes(1000) ? 1000 : steps[0];
       $("boostQty").innerHTML = steps.map(n => '<button class="chip' + (n === S.boostQty ? ' on' : '') + '" data-v="' + n + '">' + fmtQty(n) + '</button>').join("");
       $("boostQtyLabel").textContent = "Сколько " + svc.unit;
       $("boostQtyCustom").placeholder = "Своё количество: " + fmtNum(svc.min) + " – " + fmtNum(svc.max);
-      $("boostLink").placeholder = "Ссылка " + p.title + ": " + p.hint;
       const cost = Math.max(0.01, S.boostQty / 1000 * Number(svc.rate));
       $("boostBtn").textContent = "Заказать +" + fmtNum(S.boostQty) + " " + svc.unit + " · " + money(cost);
       if (S.balance !== null && S.balance < cost) $("boostNote").textContent = "На балансе " + money(S.balance) + " — не хватает " + money(cost - S.balance) + ". Пополни в профиле.";
@@ -1888,10 +1949,15 @@
         const box = $("boostResult");
         $("boostBtn").disabled = true;
         box.innerHTML = '<div class="pay-wait"><div class="row"><span>Создаю заказ…</span><span class="spin"></span></div></div>';
-        api("/api/boost", { body: { service: S.boostSrv, quantity: S.boostQty, link }, timeout: 60000 }).then(r => {
+        const body = { service: S.boostSrv, quantity: S.boostQty, link };
+        if (svc && svc.custom) {
+          body.comments = boostComments();
+          if (body.comments.length < svc.min) { $("boostBtn").disabled = false; box.innerHTML = ""; snack("Нужно минимум " + svc.min + " комментариев", "bad"); return; }
+        }
+        api("/api/boost", { body, timeout: 60000 }).then(r => {
           S.balance = r.balance; renderHeader(); renderBoost();
           box.innerHTML = '<div class="pay-wait">' + kv("Заказ", "#" + r.order) + kv(r.title || "Услуга", "+" + fmtNum(r.quantity) + " " + (r.unit || "")) + kv("Списано", money(r.cost)) + kv("Остаток", money(r.balance)) + '</div>';
-          $("boostLink").value = "";
+          $("boostLink").value = ""; $("boostComments").value = "";
           snack("Накрутка запущена", "ok");
           loadBoostOrders();
         }).catch(e => {
@@ -3417,7 +3483,7 @@
       runServerMoments, loadChatSource, loadBoostCatalog, reconnectApp, ensureApi,
       loadShop, renderShop, openShopItem, buyShopItem,
       openSheet, closeSheet, switchView, scrollToId, openTg, copyText, botAction,
-      payWith, buyPremium, activatePromo, pickBoost, submitBoost,
+      payWith, buyPremium, activatePromo, pickBoost, pickBoostKind, submitBoost, renderBoost,
       onFilePicked, makeDemoVideo, quickFind, useRemoteClip, downloadUrl,
       runKino, pickSeason, pickEpisode, runSeriesSearch, runDownload, runClipsaw, renderSegment,
       saveAutopost, publishAutopost, applyTitleBadge, moreScenesFromTitle,
