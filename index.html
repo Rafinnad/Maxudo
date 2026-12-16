@@ -1443,7 +1443,8 @@
       xrocket: { name: "xRocket", hint: "TON, USDT в Telegram", icon: "i-coin" },
       heleket: { name: "Heleket", hint: "USDT и другая крипта", icon: "i-coin" },
       crystalpay: { name: "CrystalPay", hint: "Карты, СБП, крипта", icon: "i-card" },
-      aaio: { name: "AAIO", hint: "Карты, СБП, крипта", icon: "i-card" }
+      aaio: { name: "AAIO", hint: "Карты, СБП, крипта", icon: "i-card" },
+      paritypay: { name: "ParityPay", hint: "СБП и карты РФ · оплата в рублях", icon: "i-card" }
     };
 
     const CATEGORIES = [
@@ -1718,13 +1719,16 @@
       const stars = Math.max(1, Math.round(amt * S.starsPerUsd));
       const rows = [];
       rows.push(methodRow("stars", "Telegram Stars", stars + " ⭐ · мгновенно", "i-star"));
-      const gws = S.gateways.length ? S.gateways : [];
-      gws.forEach(g => rows.push(methodRow(g, GATEWAYS[g].name, GATEWAYS[g].hint, GATEWAYS[g].icon)));
+      const pp = GATEWAYS.paritypay;
+      const available = S.gateways.includes("paritypay");
+      rows.push(methodRow("paritypay", pp.name, available ? pp.hint : "Временно недоступно", pp.icon, !available));
+      S.gateways.filter(g => g !== "paritypay").forEach(g => rows.push(methodRow(g, GATEWAYS[g].name, GATEWAYS[g].hint, GATEWAYS[g].icon)));
       rows.push(methodRow("admin", "Через администратора", "Перевод вручную", "i-headset"));
       $("methods").innerHTML = rows.join("");
     }
-    function methodRow(key, title, hint, icon) {
-      return '<button class="li tap method" onclick="payWith(\'' + key + '\')"><div class="lic"><svg class="i sm"><use href="#' + icon + '"/></svg></div>' +
+    function methodRow(key, title, hint, icon, disabled = false) {
+      const action = disabled ? 'disabled style="opacity:.6"' : 'onclick="payWith(\'' + key + '\')"';
+      return '<button class="li tap method" ' + action + '><div class="lic"><svg class="i sm"><use href="#' + icon + '"/></svg></div>' +
         '<div class="lt"><b>' + esc(title) + '</b><small>' + esc(hint) + '</small></div><svg class="i sm chev"><use href="#i-chev"/></svg></button>';
     }
     let payPollToken = 0;
@@ -1763,7 +1767,7 @@
         // Внешняя касса: открываем оплату и ждём подтверждения прямо в приложении
         if (/^https:\/\/t\.me\//i.test(r.url) && tg && tg.openTelegramLink) tg.openTelegramLink(r.url); else openExternal(r.url);
         const my = ++payPollToken;
-        wait.innerHTML = '<div class="pay-wait"><div class="row"><div><b>Ждём оплату ' + money(amt) + '</b><div class="muted" style="font-size:12.5px">Можно оплатить и вернуться — проверяю автоматически</div></div><span class="spin"></span></div>' +
+        wait.innerHTML = '<div class="pay-wait"><div class="row"><div><b>Ждём оплату ' + money(amt) + (r.rub ? ' · ' + Number(r.rub).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₽' : '') + '</b><div class="muted" style="font-size:12.5px">Можно оплатить и вернуться — проверяю автоматически</div></div><span class="spin"></span></div>' +
           '<div class="btn-row"><button class="btn ghost sm" data-url="' + esc(r.url) + '" onclick="openExternal(this.dataset.url)">Открыть оплату снова</button></div></div>';
         const t0 = Date.now();
         while (my === payPollToken && Date.now() - t0 < 30 * 60 * 1000) {
