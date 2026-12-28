@@ -1083,7 +1083,9 @@
         const local = lsGet(k, d);
         try {
           if (tg && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast("6.9")) {
+            const fallback = setTimeout(() => resolve(local), 1500);
             tg.CloudStorage.getItem(k, (err, val) => {
+              clearTimeout(fallback);
               if (err || !val) return resolve(local);
               try { resolve(JSON.parse(val)); } catch (e) { resolve(local); }
             });
@@ -1518,10 +1520,27 @@
 
       const usedLocal = lsGet("wc_used_" + today(), 0);
       S.usedToday = Math.max(Number(params.get("used") || 0), Number(usedLocal || 0));
-      S.dailyGoal = Number(await cloudGet("wc_goal", 5)) || 5;
-      S.history = (await cloudGet("wc_history", lsGet("wc_history_items", []))) || [];
+      // Каталог и обработчики доступны до первого сетевого запроса.
+      bindSheetsMisc();
+      const cachedCatalog = lsGet("wc_boost_preview_v2", null);
+      S.boostCat = validBoostCatalog(cachedCatalog) ? cachedCatalog : boostPreview;
+      renderBoost();
+      const apiDiscovery = resolveApiBase().then(async alive => {
+        await refreshMe(true);
+        boostStarting = false;
+        if (!apiOk) renderBoost();
+        else if (openSheetId === "boost") loadBoostCatalog();
+        return alive;
+      });
+      const directBoost = params.get("sheet") === "boost" && !params.get("src");
+      if (directBoost) applyDeepLink();
+      const [goal, historyItems, ap] = await Promise.all([
+        cloudGet("wc_goal", 5), cloudGet("wc_history", lsGet("wc_history_items", [])),
+        cloudGet("wc_autopost", {})
+      ]);
+      S.dailyGoal = Number(goal) || 5;
+      S.history = historyItems || [];
       S.totalRendered = Number(lsGet("wc_total", S.history.length)) || 0;
-      const ap = await cloudGet("wc_autopost", {});
       if (ap) { $("apYt").value = ap.yt || ""; $("apTt").value = ap.tt || ""; $("apTg").value = ap.tg || ""; }
 
       $("refLink").value = "https://t.me/" + BOT + "?start=ref_" + (S.userId || 0);
@@ -1530,23 +1549,22 @@
       $("srvSeg").addEventListener("click", () => setTimeout(renderSrvHint, 0));
       renderSrvHint();
 
-      bindTabs(); bindSegments(); bindSwitches(); bindSheetsMisc();
-      renderHeader(); renderUniqHint(); renderCats(); renderScam(); renderGoal(); renderHistory(); renderMethods(); renderBoost();
+      bindTabs(); bindSegments(); bindSwitches();
+      renderHeader(); renderUniqHint(); renderCats(); renderScam(); renderGoal(); renderHistory(); renderMethods();
       if (tg && tg.BackButton) tg.BackButton.onClick(() => closeSheet());
       // Мгновенно показываем последние данные из памяти телефона, затем обновляем с сервера
       try {
         const cm = lsGet("wc_me_" + (S.userId || 0), null);
-        if (cm && cm.user_id && (!S.userId || cm.user_id === S.userId)) applyMe(cm);
+        if (!apiOk && cm && cm.user_id && (!S.userId || cm.user_id === S.userId)) applyMe(cm);
       } catch (e) {}
       // Живые данные из бота: баланс, Premium, лимиты, цены
-      const apiAlive = await resolveApiBase();
-      await refreshMe(true);
-      if (!apiAlive) keepReconnecting();
+      const apiAlive = await apiDiscovery;
+      if (!apiAlive || !apiOk) keepReconnecting();
       if (!apiOk) $("payNote").textContent = "Счёт придёт в чат с ботом. Баланс зачислится автоматически сразу после оплаты.";
-      applyDeepLink();
-      window.applyAfterConnect = () => { checkNews(); loadServerHistory(); renderHeader(); loadBoostCatalog(); };
+      if (!directBoost) applyDeepLink();
+      window.applyAfterConnect = () => { checkNews(); loadServerHistory(); renderHeader(); if (openSheetId === "boost") loadBoostCatalog(); };
       if (apiOk) {
-        checkNews(); loadServerHistory(); loadBoostCatalog();
+        checkNews(); loadServerHistory();
         api("/api/bonus", { timeout: 12000 }).then(b => { S.bonus = b; renderBonusRow(); }).catch(() => {});
       }
       document.addEventListener("visibilitychange", () => { if (!document.hidden && apiOk) refreshMe(true); });
@@ -1614,7 +1632,7 @@
       const el = $("sheet-" + name);
       if (!el) return;
       if (name === "wallet") renderMethods();
-      if (name === "boost") { renderBoost(); loadBoostCatalog(); }
+      if (name === "boost") loadBoostCatalog();
       if (name === "scam") renderScam();
       if (name === "search") renderSeasonChips();
       el.classList.add("on");
@@ -2077,19 +2095,32 @@
     const BOOST_QTY_STEPS = [50, 100, 500, 1000, 5000, 10000, 50000];
     function boostCost(qty, rate) { return Math.max(1, Math.round(qty * Math.round(rate * 100) / 1000)) / 100; }
     function fmtQty(n) { return n >= 1000 && n % 1000 === 0 ? (n / 1000) + "K" : fmtNum(n); }
-    let boostLoading = false, boostLive = false, boostBusy = false;
+    let boostStarting = true, boostLoading = false, boostLive = false, boostBusy = false;
+    let boostUpdated = 0;
+    function validBoostCatalog(platforms) {
+      return Array.isArray(platforms) && platforms.length === 3 &&
+        boostPreview.every(base => platforms.some(p => p && p.key === base.key &&
+          Array.isArray(p.services) && p.services.every(s => s && typeof s.key === "string" &&
+            KIND_ORDER.includes(s.kind) && Number(s.rate) > 0)));
+    }
     function acceptBoostCatalog(platforms) {
-      if (!Array.isArray(platforms) || !platforms.length || !platforms.every(p => Array.isArray(p.services))) return false;
+      if (!validBoostCatalog(platforms)) return false;
       S.boostCat = platforms;
       boostLive = true;
+      boostUpdated = Date.now();
+      lsSet("wc_boost_preview_v2", platforms);
       return true;
     }
     async function loadBoostCatalog() {
-      if (boostLoading) return;
+      if (boostStarting || boostLoading) return;
+      if (apiOk && boostLive && Date.now() - boostUpdated < 60000) {
+        loadBoostOrders();
+        return;
+      }
       boostLoading = true;
-      renderBoost();
       try {
         if (!apiOk && !(await ensureApi())) return;
+        if (boostLive && Date.now() - boostUpdated < 60000) return;
         const r = await api("/api/boost/services", { timeout: 10000 });
         if (!acceptBoostCatalog(r.platforms)) throw new Error("Каталог недоступен");
         if (typeof r.balance === "number") S.balance = r.balance;
@@ -2102,7 +2133,10 @@
         if (apiOk) loadBoostOrders();
       }
     }
-    async function loadBoostOrders() {
+    let boostOrdersAt = 0;
+    async function loadBoostOrders(force = false) {
+      if (!force && Date.now() - boostOrdersAt < 15000) return;
+      boostOrdersAt = Date.now();
       try {
         const r = await api("/api/boost/orders", { timeout: 12000 });
         $("boostOrdersBox").classList.toggle("hidden", !r.orders.length);
@@ -2120,8 +2154,8 @@
       const ready = apiOk && boostLive;
       $("boostBtn").disabled = !ready || boostBusy;
       $("boostConnection").classList.toggle("hidden", ready);
-      $("boostConnection").innerHTML = ready ? "" : boostLoading
-        ? "Предпросмотр · проверяем цены…"
+      $("boostConnection").innerHTML = ready ? "" : boostStarting || boostLoading
+        ? "Можно выбрать услугу. Цены уточняются."
         : 'Предпросмотр · цены не подтверждены. <button onclick="loadBoostCatalog()">Повторить</button> <button onclick="reconnectApp()">Открыть через бота</button>';
       $("boostPlat").querySelectorAll("button").forEach(b => {
         const pl = S.boostCat.find(p => p.key === b.dataset.v);
@@ -2210,14 +2244,14 @@
         const body = { service: S.boostSrv, quantity: S.boostQty, link, provider: "twiboost", rate: svc.rate };
         if (svc && svc.custom) {
           body.comments = boostComments();
-          if (body.comments.length < svc.min) { $("boostBtn").disabled = false; box.innerHTML = ""; snack("Нужно минимум " + svc.min + " комментариев", "bad"); return; }
+          if (body.comments.length < svc.min) { boostBusy = false; $("boostBtn").disabled = false; box.innerHTML = ""; snack("Нужно минимум " + svc.min + " комментариев", "bad"); return; }
         }
         api("/api/boost", { body, timeout: 60000 }).then(r => {
           S.balance = r.balance; renderHeader(); renderBoost();
           box.innerHTML = '<div class="pay-wait">' + kv("Заказ", "#" + r.order) + kv(r.title || "Услуга", "+" + fmtNum(r.quantity) + " " + (r.unit || "")) + kv("Списано", money(r.cost)) + kv("Остаток", money(r.balance)) + '</div>';
           $("boostLink").value = ""; $("boostComments").value = "";
           snack("Накрутка запущена", "ok");
-          loadBoostOrders();
+          loadBoostOrders(true);
         }).catch(e => {
           if (e.data && typeof e.data.balance === "number") { S.balance = e.data.balance; renderHeader(); }
           box.innerHTML = '<div class="pay-wait"><b style="color:var(--bad)">' + esc(e.message) + '</b></div>';
