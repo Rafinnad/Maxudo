@@ -113,6 +113,11 @@
     .conn-bar b { display: block; font-size: 14px; }
     .conn-bar .btn { width: auto; height: 34px; padding: 0 14px; font-size: 13px; flex-shrink: 0; }
     .chips.shop-cats { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; margin: 0 -16px 12px; padding: 0 16px; }
+    #boostKind { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; margin:12px 0; padding:0; }
+    #boostKind .chip { width:100%; min-width:0; padding:10px 3px; font-size:13px; }
+    #boostPlat button { min-width:0; padding-inline:2px; font-size:clamp(11px,3.5vw,14px); }
+    #boostConnection { flex-wrap:wrap; padding:10px 0; }
+    #boostConnection button { color:var(--accent); font-weight:600; }
     .shop-cats::-webkit-scrollbar { display: none; }
     .shop-item { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 13px 14px; border-radius: 16px; background: var(--surface); margin-bottom: 8px; box-shadow: var(--shadow-sm, none); }
     .shop-item .si-main { flex: 1; min-width: 0; }
@@ -915,6 +920,7 @@
       <button data-v="youtube">▶️ YouTube</button>
     </div>
     <div class="chips shop-cats" id="boostKind" style="margin-top:10px"></div>
+    <div id="boostConnection" class="note hidden" role="status"></div>
     <label class="label">Услуга</label>
     <div class="list" id="boostTariffs"></div>
     <div id="boostForm">
@@ -1313,6 +1319,7 @@
       try {
         const me = await api("/api/me", { timeout: 12000 });
         apiOk = true;
+        if (me.boost_platforms) acceptBoostCatalog(me.boost_platforms);
         applyMe(me);
         lsSet("wc_me_" + (S.userId || me.user_id || 0), me);
         return true;
@@ -1411,7 +1418,7 @@
       toChat: true, srcJobId: null, plansData: null, planPick: null, planDays: 30, bonus: null,
       usedToday: 0, dailyLimit: 5, planTitle: "Free", dailyGoal: 5, totalRendered: 0,
       balance: null, premPrice: 15, starsPerUsd: 55, gateways: [],
-      rates: { "410": 0.2, "414": 0.5, "416": 1.0, "418": 1.5 },
+      rates: {"410": 0.04, "414": 0.07, "416": 0.35, "418": 2.81},
       sourceUrl: "", sourceName: "", sourceIsBlob: false,
       bannerUrl: "", bannerType: "",
       uniq: "tiktok_pro",
@@ -1530,8 +1537,6 @@
       try {
         const cm = lsGet("wc_me_" + (S.userId || 0), null);
         if (cm && cm.user_id && (!S.userId || cm.user_id === S.userId)) applyMe(cm);
-        const cb = lsGet("wc_twiboostcat_v1", null);
-        if (Array.isArray(cb) && cb.length) { S.boostCat = cb; renderBoost(); }
       } catch (e) {}
       // Живые данные из бота: баланс, Premium, лимиты, цены
       const apiAlive = await resolveApiBase();
@@ -1693,11 +1698,11 @@
       });
       $("boostQtyCustom").addEventListener("input", () => {
         const v = parseInt($("boostQtyCustom").value, 10);
-        if (v > 0) { S.boostQty = v; renderBoost(); }
+        S.boostQty = v || 0; renderBoost();
       });
       $("boostPlat").addEventListener("click", (e) => {
         const b = e.target.closest("button"); if (!b) return;
-        S.boostPlat = b.dataset.v; S.boostSrv = null; $("boostResult").innerHTML = ""; renderBoost();
+        S.boostPlat = b.dataset.v; S.boostSrv = null; $("boostQtyCustom").value = ""; $("boostLink").value = ""; $("boostResult").innerHTML = ""; renderBoost();
       });
       $("boostComments").addEventListener("input", () => renderBoost());
       $("quickInput").addEventListener("keydown", (e) => { if (e.key === "Enter") quickFind(); });
@@ -1825,16 +1830,277 @@
     /* =========================================================
        Boost (заказ выполняет бот, ключ API больше не в браузере)
        ========================================================= */
+    // Только для просмотра до получения цен с сервера.
+    const boostPreview = [
+  {
+    "key": "tiktok",
+    "title": "TikTok",
+    "hint": "https://vt.tiktok.com/…",
+    "services": [
+      {
+        "key": "410",
+        "kind": "views",
+        "title": "Быстрые · без гарантии",
+        "rate": 0.04,
+        "min": 100,
+        "max": 10000,
+        "custom": false,
+        "kind_title": "👁 Просмотры",
+        "unit": "просмотров"
+      },
+      {
+        "key": "414",
+        "kind": "views",
+        "title": "Стабильные · без гарантии",
+        "rate": 0.07,
+        "min": 100,
+        "max": 10000,
+        "custom": false,
+        "kind_title": "👁 Просмотры",
+        "unit": "просмотров"
+      },
+      {
+        "key": "416",
+        "kind": "views",
+        "title": "Быстрые · до 1 000",
+        "rate": 0.35,
+        "min": 100,
+        "max": 1000,
+        "custom": false,
+        "kind_title": "👁 Просмотры",
+        "unit": "просмотров"
+      },
+      {
+        "key": "418",
+        "kind": "views",
+        "title": "Быстрые · без списаний",
+        "rate": 2.81,
+        "min": 100,
+        "max": 10000,
+        "custom": false,
+        "kind_title": "👁 Просмотры",
+        "unit": "просмотров"
+      },
+      {
+        "key": "tb5379",
+        "kind": "likes",
+        "title": "Быстрые лайки",
+        "rate": 0.71,
+        "min": 10,
+        "max": 20000,
+        "custom": false,
+        "kind_title": "❤️ Лайки",
+        "unit": "лайков"
+      },
+      {
+        "key": "tb3368",
+        "kind": "followers",
+        "title": "Подписчики · стандарт",
+        "rate": 1.46,
+        "min": 10,
+        "max": 1000,
+        "custom": false,
+        "kind_title": "👥 Подписчики",
+        "unit": "подписчиков"
+      },
+      {
+        "key": "tb4113",
+        "kind": "followers",
+        "title": "Быстрые подписчики",
+        "rate": 2.47,
+        "min": 100,
+        "max": 20000,
+        "custom": false,
+        "kind_title": "👥 Подписчики",
+        "unit": "подписчиков"
+      },
+      {
+        "key": "tb4712",
+        "kind": "comments",
+        "title": "Свои комментарии",
+        "rate": 13.95,
+        "min": 10,
+        "max": 1000,
+        "custom": true,
+        "kind_title": "💬 Комментарии",
+        "unit": "комментариев"
+      }
+    ]
+  },
+  {
+    "key": "instagram",
+    "title": "Instagram",
+    "hint": "https://www.instagram.com/reel/…",
+    "services": [
+      {
+        "key": "tb2484",
+        "kind": "views",
+        "title": "Reels · эконом",
+        "rate": 0.01,
+        "min": 100,
+        "max": 100000,
+        "custom": false,
+        "kind_title": "👁 Просмотры",
+        "unit": "просмотров"
+      },
+      {
+        "key": "tb1014",
+        "kind": "views",
+        "title": "Reels · от 10 просмотров",
+        "rate": 0.01,
+        "min": 10,
+        "max": 100000,
+        "custom": false,
+        "kind_title": "👁 Просмотры",
+        "unit": "просмотров"
+      },
+      {
+        "key": "tb4853",
+        "kind": "views",
+        "title": "Reels · с охватом",
+        "rate": 0.16,
+        "min": 100,
+        "max": 100000,
+        "custom": false,
+        "kind_title": "👁 Просмотры",
+        "unit": "просмотров"
+      },
+      {
+        "key": "tb5683",
+        "kind": "likes",
+        "title": "Быстрые лайки",
+        "rate": 0.62,
+        "min": 10,
+        "max": 100000,
+        "custom": false,
+        "kind_title": "❤️ Лайки",
+        "unit": "лайков"
+      },
+      {
+        "key": "tb5698",
+        "kind": "followers",
+        "title": "Быстрые подписчики",
+        "rate": 1.17,
+        "min": 10,
+        "max": 100000,
+        "custom": false,
+        "kind_title": "👥 Подписчики",
+        "unit": "подписчиков"
+      },
+      {
+        "key": "tb1010",
+        "kind": "comments",
+        "title": "Свои комментарии",
+        "rate": 3.58,
+        "min": 10,
+        "max": 1000,
+        "custom": true,
+        "kind_title": "💬 Комментарии",
+        "unit": "комментариев"
+      }
+    ]
+  },
+  {
+    "key": "youtube",
+    "title": "YouTube",
+    "hint": "https://youtube.com/shorts/…",
+    "services": [
+      {
+        "key": "tb4873",
+        "kind": "views",
+        "title": "Видео · 50–200 в сутки",
+        "rate": 0.98,
+        "min": 500,
+        "max": 10000,
+        "custom": false,
+        "kind_title": "👁 Просмотры",
+        "unit": "просмотров"
+      },
+      {
+        "key": "tb2506",
+        "kind": "views",
+        "title": "Видео · до 2 000 в сутки",
+        "rate": 1.66,
+        "min": 10,
+        "max": 100000,
+        "custom": false,
+        "kind_title": "👁 Просмотры",
+        "unit": "просмотров"
+      },
+      {
+        "key": "tb2779",
+        "kind": "views",
+        "title": "Shorts · быстрые",
+        "rate": 2.86,
+        "min": 50,
+        "max": 100000,
+        "custom": false,
+        "kind_title": "👁 Просмотры",
+        "unit": "просмотров"
+      },
+      {
+        "key": "tb2501",
+        "kind": "likes",
+        "title": "Лайки · видео и Shorts",
+        "rate": 1.09,
+        "min": 50,
+        "max": 100000,
+        "custom": false,
+        "kind_title": "❤️ Лайки",
+        "unit": "лайков"
+      },
+      {
+        "key": "tb1479",
+        "kind": "followers",
+        "title": "Быстрые подписчики",
+        "rate": 0.21,
+        "min": 10,
+        "max": 100000,
+        "custom": false,
+        "kind_title": "👥 Подписчики",
+        "unit": "подписчиков"
+      },
+      {
+        "key": "tb4793",
+        "kind": "comments",
+        "title": "Свои комментарии",
+        "rate": 4.28,
+        "min": 10,
+        "max": 1000,
+        "custom": true,
+        "kind_title": "💬 Комментарии",
+        "unit": "комментариев"
+      }
+    ]
+  }
+];
     const BOOST_QTY_STEPS = [50, 100, 500, 1000, 5000, 10000, 50000];
+    function boostCost(qty, rate) { return Math.max(1, Math.round(qty * Math.round(rate * 100) / 1000)) / 100; }
     function fmtQty(n) { return n >= 1000 && n % 1000 === 0 ? (n / 1000) + "K" : fmtNum(n); }
+    let boostLoading = false, boostLive = false, boostBusy = false;
+    function acceptBoostCatalog(platforms) {
+      if (!Array.isArray(platforms) || !platforms.length || !platforms.every(p => Array.isArray(p.services))) return false;
+      S.boostCat = platforms;
+      boostLive = true;
+      return true;
+    }
     async function loadBoostCatalog() {
-      if (!apiOk) return;
+      if (boostLoading) return;
+      boostLoading = true;
+      renderBoost();
       try {
-        const r = await api("/api/boost/services", { timeout: 15000 });
-        S.boostCat = r.platforms; lsSet("wc_twiboostcat_v1", r.platforms); if (typeof r.balance === "number") S.balance = r.balance;
+        if (!apiOk && !(await ensureApi())) return;
+        const r = await api("/api/boost/services", { timeout: 10000 });
+        if (!acceptBoostCatalog(r.platforms)) throw new Error("Каталог недоступен");
+        if (typeof r.balance === "number") S.balance = r.balance;
+      } catch (e) {
+        if (e.status === 401 || e.status === 403) { apiOk = false; boostLive = false; }
+        DIAG.boost = e.message;
+      } finally {
+        boostLoading = false;
         renderBoost();
-      } catch (e) {}
-      loadBoostOrders();
+        if (apiOk) loadBoostOrders();
+      }
     }
     async function loadBoostOrders() {
       try {
@@ -1848,9 +2114,15 @@
     function boostService() { const p = boostPlatform(); return p ? (p.services.find(s => s.key === S.boostSrv) || null) : null; }
     const KIND_ORDER = ["views", "likes", "followers", "comments", "shares", "saves"];
     function boostComments() { return ($("boostComments").value || "").split("\n").map(x => x.trim()).filter(Boolean); }
-    function pickBoostKind(k) { S.boostKind = k; S.boostSrv = null; $("boostResult").innerHTML = ""; renderBoost(); haptic.tap(); }
+    function pickBoostKind(k) { $("boostQtyCustom").value = ""; S.boostKind = k; S.boostSrv = null; $("boostResult").innerHTML = ""; renderBoost(); haptic.tap(); }
     function renderBoost() {
-      if (!apiOk || !S.boostCat) { $("boostForm").classList.add("hidden"); $("boostTariffs").textContent = "Каталог загружается. Если он недоступен, открой накрутку в боте."; return; }
+      if (!S.boostCat) S.boostCat = boostPreview;
+      const ready = apiOk && boostLive;
+      $("boostBtn").disabled = !ready || boostBusy;
+      $("boostConnection").classList.toggle("hidden", ready);
+      $("boostConnection").innerHTML = ready ? "" : boostLoading
+        ? "Предпросмотр · проверяем цены…"
+        : 'Предпросмотр · цены не подтверждены. <button onclick="loadBoostCatalog()">Повторить</button> <button onclick="reconnectApp()">Открыть через бота</button>';
       $("boostPlat").querySelectorAll("button").forEach(b => {
         const pl = S.boostCat.find(p => p.key === b.dataset.v);
         b.classList.toggle("on", b.dataset.v === S.boostPlat);
@@ -1858,6 +2130,7 @@
       });
       const p = boostPlatform();
       if (!p || !p.services.length) {
+        $("boostKind").innerHTML = "";
         $("boostTariffs").innerHTML = '<div class="empty" style="padding:14px">Накрутка ' + esc(p ? p.title : "") + ' скоро появится.</div>';
         $("boostForm").classList.add("hidden");
         $("boostNote").textContent = "Администратор ещё не включил услуги для этой площадки.";
@@ -1890,8 +2163,8 @@
         const n = boostComments().length;
         S.boostQty = n;
         $("boostQtyLabel").textContent = "Комментарии — от " + svc.min + " до " + fmtNum(svc.max) + " штук";
-        $("boostCommentsInfo").textContent = n + " шт. · " + money(Math.max(0.01, n / 1000 * Number(svc.rate)));
-        const c = Math.max(0.01, n / 1000 * Number(svc.rate));
+        $("boostCommentsInfo").textContent = n + " шт. · " + money(boostCost(n, svc.rate));
+        const c = boostCost(n, svc.rate);
         $("boostBtn").textContent = n ? "Заказать " + n + " комментариев · " + money(c) : "Напиши комментарии";
         if (S.balance !== null && S.balance < c) $("boostNote").textContent = "На балансе " + money(S.balance) + " — не хватает " + money(c - S.balance) + ". Пополни в профиле.";
         else $("boostNote").textContent = "Каждая строка — отдельный комментарий. Оплата списывается с баланса, если заказ не создастся — деньги вернутся.";
@@ -1899,23 +2172,26 @@
       }
       const steps = BOOST_QTY_STEPS.filter(n => n >= svc.min && n <= svc.max).slice(0, 6);
       if (!steps.length) steps.push(svc.min);
-      if (!(S.boostQty >= svc.min && S.boostQty <= svc.max)) S.boostQty = steps.includes(1000) ? 1000 : steps[0];
+      if ($("boostQtyCustom").value) S.boostQty = Number($("boostQtyCustom").value);
+      else if (!(S.boostQty >= svc.min && S.boostQty <= svc.max)) S.boostQty = steps.includes(1000) ? 1000 : steps[0];
       $("boostQty").innerHTML = steps.map(n => '<button class="chip' + (n === S.boostQty ? ' on' : '') + '" data-v="' + n + '">' + fmtQty(n) + '</button>').join("");
       $("boostQtyLabel").textContent = "Сколько " + svc.unit;
       $("boostQtyCustom").placeholder = "Своё количество: " + fmtNum(svc.min) + " – " + fmtNum(svc.max);
-      const cost = Math.max(0.01, S.boostQty / 1000 * Number(svc.rate));
+      const cost = boostCost(S.boostQty, svc.rate);
       $("boostBtn").textContent = "Заказать +" + fmtNum(S.boostQty) + " " + svc.unit + " · " + money(cost);
       if (S.balance !== null && S.balance < cost) $("boostNote").textContent = "На балансе " + money(S.balance) + " — не хватает " + money(cost - S.balance) + ". Пополни в профиле.";
       else $("boostNote").textContent = "Оплата списывается с баланса. Если заказ не создастся — деньги вернутся автоматически.";
     }
-    function pickBoost(id) { S.boostSrv = id; renderBoost(); haptic.tap(); }
+    function pickBoost(id) { $("boostQtyCustom").value = ""; S.boostSrv = id; renderBoost(); haptic.tap(); }
     function submitBoost() {
+      if (boostBusy) return;
+      if (!boostLive || !apiOk) return loadBoostCatalog();
       const link = ($("boostLink").value || "").trim();
       const svc = boostService();
       if (!svc) return snack("Выбери доступную услугу", "bad");
       const rate = svc ? Number(svc.rate) : Number(S.rates[S.boostSrv] || 0);
-      const cost = Math.max(0.01, S.boostQty / 1000 * rate);
-      if (svc && (S.boostQty < svc.min || S.boostQty > svc.max)) { snack("Количество — от " + fmtNum(svc.min) + " до " + fmtNum(svc.max), "bad"); return; }
+      const cost = boostCost(S.boostQty, rate);
+      if (svc && (!Number.isSafeInteger(S.boostQty) || S.boostQty < svc.min || S.boostQty > svc.max)) { snack("Количество — от " + fmtNum(svc.min) + " до " + fmtNum(svc.max), "bad"); return; }
       if (S.balance !== null && S.balance < cost) {
         S.topupAmt = Math.ceil((cost - S.balance) * 100) / 100;
         $("topupAmt").value = S.topupAmt.toFixed(2);
@@ -1929,7 +2205,7 @@
       if (apiOk) {
         if (!link) { snack("Вставь ссылку на " + plat.title, "bad"); $("boostLink").focus(); return; }
         const box = $("boostResult");
-        $("boostBtn").disabled = true;
+        boostBusy = true; $("boostBtn").disabled = true;
         box.innerHTML = '<div class="pay-wait"><div class="row"><span>Создаю заказ…</span><span class="spin"></span></div></div>';
         const body = { service: S.boostSrv, quantity: S.boostQty, link, provider: "twiboost", rate: svc.rate };
         if (svc && svc.custom) {
@@ -1946,7 +2222,11 @@
           if (e.data && typeof e.data.balance === "number") { S.balance = e.data.balance; renderHeader(); }
           box.innerHTML = '<div class="pay-wait"><b style="color:var(--bad)">' + esc(e.message) + '</b></div>';
           haptic.bad();
-        }).finally(() => { $("boostBtn").disabled = false; });
+          if (e.status === 409 || e.status === 404 || e.status === 401) {
+            boostLive = false;
+            loadBoostCatalog();
+          }
+        }).finally(() => { boostBusy = false; renderBoost(); });
         return;
       }
       snack("Открой накрутку в боте", "bad");
