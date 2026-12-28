@@ -1431,13 +1431,6 @@
       extreme: "Зеркало, сдвиг тона, анти-АП сетка и сильный зум."
     };
 
-    const BOOST_TARIFFS = [
-      { id: "410", name: "Быстрые", hint: "Старт за минуты" },
-      { id: "414", name: "Турбо", hint: "Максимальная скорость" },
-      { id: "416", name: "Трендовые", hint: "Подталкивают в рекомендации" },
-      { id: "418", name: "Живые", hint: "Самые качественные" }
-    ];
-
     const GATEWAYS = {
       cryptobot: { name: "CryptoBot", hint: "USDT, TON, BTC в Telegram", icon: "i-coin" },
       xrocket: { name: "xRocket", hint: "TON, USDT в Telegram", icon: "i-coin" },
@@ -1537,7 +1530,7 @@
       try {
         const cm = lsGet("wc_me_" + (S.userId || 0), null);
         if (cm && cm.user_id && (!S.userId || cm.user_id === S.userId)) applyMe(cm);
-        const cb = lsGet("wc_boostcat", null);
+        const cb = lsGet("wc_twiboostcat_v1", null);
         if (Array.isArray(cb) && cb.length) { S.boostCat = cb; renderBoost(); }
       } catch (e) {}
       // Живые данные из бота: баланс, Premium, лимиты, цены
@@ -1838,7 +1831,7 @@
       if (!apiOk) return;
       try {
         const r = await api("/api/boost/services", { timeout: 15000 });
-        S.boostCat = r.platforms; lsSet("wc_boostcat", r.platforms); if (typeof r.balance === "number") S.balance = r.balance;
+        S.boostCat = r.platforms; lsSet("wc_twiboostcat_v1", r.platforms); if (typeof r.balance === "number") S.balance = r.balance;
         renderBoost();
       } catch (e) {}
       loadBoostOrders();
@@ -1848,7 +1841,7 @@
         const r = await api("/api/boost/orders", { timeout: 12000 });
         $("boostOrdersBox").classList.toggle("hidden", !r.orders.length);
         $("boostOrders").innerHTML = r.orders.map(o =>
-          '<div class="kv"><span>#' + esc(o.order) + ' · ' + esc(o.title) + '</span><b>+' + fmtNum(o.quantity) + ' · ' + money(o.cost) + '</b></div>').join("");
+          '<div class="kv"><span>#' + esc(o.order) + ' · ' + esc(o.title) + ' · ' + esc(o.status) + '</span><b>+' + fmtNum(o.quantity) + ' · ' + money(o.cost) + '</b></div>').join("");
       } catch (e) {}
     }
     function boostPlatform() { return (S.boostCat || []).find(p => p.key === S.boostPlat) || null; }
@@ -1857,7 +1850,7 @@
     function boostComments() { return ($("boostComments").value || "").split("\n").map(x => x.trim()).filter(Boolean); }
     function pickBoostKind(k) { S.boostKind = k; S.boostSrv = null; $("boostResult").innerHTML = ""; renderBoost(); haptic.tap(); }
     function renderBoost() {
-      if (!S.boostCat) return renderBoostLegacy();
+      if (!apiOk || !S.boostCat) { $("boostForm").classList.add("hidden"); $("boostTariffs").textContent = "Каталог загружается. Если он недоступен, открой накрутку в боте."; return; }
       $("boostPlat").querySelectorAll("button").forEach(b => {
         const pl = S.boostCat.find(p => p.key === b.dataset.v);
         b.classList.toggle("on", b.dataset.v === S.boostPlat);
@@ -1915,26 +1908,11 @@
       if (S.balance !== null && S.balance < cost) $("boostNote").textContent = "На балансе " + money(S.balance) + " — не хватает " + money(cost - S.balance) + ". Пополни в профиле.";
       else $("boostNote").textContent = "Оплата списывается с баланса. Если заказ не создастся — деньги вернутся автоматически.";
     }
-    function renderBoostLegacy() {
-      const html = BOOST_TARIFFS.map(t => {
-        const rate = Number(S.rates[t.id] || 0);
-        const on = S.boostSrv === t.id;
-        return '<button class="li tap" onclick="pickBoost(\'' + t.id + '\')"><div class="lt"><b>' + t.name + '</b><small>' + t.hint + '</small></div>' +
-          '<span class="lv">$' + rate.toFixed(2) + ' / 1K</span>' +
-          '<div class="lic" style="background:' + (on ? 'var(--accent)' : 'var(--surface-2)') + ';color:' + (on ? '#fff' : 'transparent') + ';width:24px;height:24px;border-radius:50%"><svg class="i xs"><use href="#i-check"/></svg></div></button>';
-      }).join("");
-      if (!S.rates[S.boostSrv]) S.boostSrv = "410";
-      $("boostTariffs").innerHTML = html;
-      document.querySelectorAll("#boostQty .chip").forEach(x => x.classList.toggle("on", Number(x.dataset.v) === S.boostQty));
-      const cost = Math.max(0.01, S.boostQty / 1000 * Number(S.rates[S.boostSrv] || 0));
-      $("boostBtn").textContent = "Заказать " + fmtNum(S.boostQty) + " просмотров · " + money(cost);
-      if (S.balance !== null && S.balance < cost) $("boostNote").textContent = "На балансе " + money(S.balance) + " — не хватает " + money(cost - S.balance) + ". Пополни в профиле.";
-      else $("boostNote").textContent = "Оплата списывается с баланса в боте. Если заказ не создастся — деньги вернутся автоматически.";
-    }
     function pickBoost(id) { S.boostSrv = id; renderBoost(); haptic.tap(); }
     function submitBoost() {
       const link = ($("boostLink").value || "").trim();
-      const svc = S.boostCat ? boostService() : null;
+      const svc = boostService();
+      if (!svc) return snack("Выбери доступную услугу", "bad");
       const rate = svc ? Number(svc.rate) : Number(S.rates[S.boostSrv] || 0);
       const cost = Math.max(0.01, S.boostQty / 1000 * rate);
       if (svc && (S.boostQty < svc.min || S.boostQty > svc.max)) { snack("Количество — от " + fmtNum(svc.min) + " до " + fmtNum(svc.max), "bad"); return; }
@@ -1953,7 +1931,7 @@
         const box = $("boostResult");
         $("boostBtn").disabled = true;
         box.innerHTML = '<div class="pay-wait"><div class="row"><span>Создаю заказ…</span><span class="spin"></span></div></div>';
-        const body = { service: S.boostSrv, quantity: S.boostQty, link };
+        const body = { service: S.boostSrv, quantity: S.boostQty, link, provider: "twiboost", rate: svc.rate };
         if (svc && svc.custom) {
           body.comments = boostComments();
           if (body.comments.length < svc.min) { $("boostBtn").disabled = false; box.innerHTML = ""; snack("Нужно минимум " + svc.min + " комментариев", "bad"); return; }
@@ -1971,9 +1949,7 @@
         }).finally(() => { $("boostBtn").disabled = false; });
         return;
       }
-      // Без API: с клавиатуры — заказ уходит сразу со ссылкой, иначе бот попросит прислать ссылку в чат
-      if (link && !isKeyboardLaunch()) copyText(link);
-      botAction({ action: "boost", service: S.boostSrv, quantity: S.boostQty, link }, "wa_bst_" + S.boostSrv + "_" + S.boostQty);
+      snack("Открой накрутку в боте", "bad");
     }
 
     /* =========================================================
